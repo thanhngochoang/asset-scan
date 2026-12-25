@@ -1,0 +1,37 @@
+[package]
+name = "assetscan-console"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "assetscan_console"
+
+[[bin]]
+name = "AssetScan-Console"
+path = "src/main.rs"
+
+[dependencies]
+dns-lookup = "4"
+eframe = { version = "0.38", default-features = false }
+egui_extras = "0.38"
+if-addrs = "0.16"
+assetscan-agent = { path = "../assetscan-agent" }
+assetscan-core = { path = "../assetscan-core" }
+assetscan-ui = { path = "../assetscan-ui" }
+rust_xlsxwriter = "0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+calamine = "0"
+tempfile = "3"
+
+[lints]
+workspace = true
