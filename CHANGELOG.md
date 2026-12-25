@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 2.0.1 - 2026-12-25
+
+- First release with ready-made packages. They include the licenses of all
+  libraries and no longer contain folder names of the computer that built them.
+
 ## 2.0.0 - 2026-12-25
 
 First public release.

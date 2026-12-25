@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "assetscan-agent"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "assetscan-core",
  "core-foundation 0.10.1",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "assetscan-app"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "assetscan-agent",
  "assetscan-core",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "assetscan-console"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "assetscan-agent",
  "assetscan-core",
@@ -255,7 +255,7 @@ dependencies = [
 
 [[package]]
 name = "assetscan-core"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "csv",
  "encoding_rs",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "assetscan-ui"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "eframe",
  "rfd",

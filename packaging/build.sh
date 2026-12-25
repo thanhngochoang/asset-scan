@@ -9,6 +9,12 @@ grep -q "^## $version" CHANGELOG.md || { echo "CHANGELOG.md has no entry for $ve
 windows=target/x86_64-pc-windows-gnu/release
 mac=target/release
 
+# Keep the folders of this computer out of the programs. The flags are separated
+# by a character that cannot be part of a path.
+home=${CARGO_HOME:-$HOME/.cargo}
+separator=$(printf '\037')
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/home${separator}--remap-path-prefix=$home=/cargo${separator}--remap-path-prefix=$PWD=/assetscan"
+
 cargo build --release --target x86_64-pc-windows-gnu
 cargo build --release
 
@@ -18,7 +24,11 @@ cp $windows/AssetScan.exe $windows/assetscan-agent.exe dist/AssetScan-windows/
 cp $windows/AssetScan-Console.exe "dist/AssetScan-Console-windows/AssetScan Console.exe"
 cp packaging/AssetScan.sample.ini dist/AssetScan-windows/
 cp packaging/AssetScan.sample.ini dist/AssetScan-mac/
-for folder in dist/*; do cp LICENSE "$folder/LICENSE.txt"; done
+python3 packaging/licenses.py > target/licenses.txt
+for folder in dist/*; do
+  cp LICENSE "$folder/LICENSE.txt"
+  cp target/licenses.txt "$folder/THIRD-PARTY-LICENSES.txt"
+done
 
 # bundle <folder> <name> <program> <identifier> <icon>
 bundle() {
@@ -54,7 +64,12 @@ for file in dist/AssetScan-mac/AssetScan.app/Contents/MacOS/assetscan-agent dist
   codesign --force --sign "${SIGN_AS:--}" "$file"
   codesign --verify --strict "$file"
 done
+if grep -rlaF -e "$HOME" -e "$home" -e "$PWD" dist; then
+  echo "These files contain folders of this computer"
+  exit 1
+fi
 for name in AssetScan-windows AssetScan-mac AssetScan-Console-windows AssetScan-Console-mac; do
   (cd dist && ditto -c -k --norsrc --keepParent $name $name-$version.zip)
 done
+(cd dist && shasum -a 256 *.zip > SHA256SUMS.txt)
 ls -lh dist

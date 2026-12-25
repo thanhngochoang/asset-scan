@@ -16,7 +16,10 @@ AssetScan on every computer ──► shared folder ──► AssetScan Console
 
 ## Getting started
 
-1. [Build](#build) the programs.
+1. Download the programs from
+   [Releases](https://github.com/thanhngochoang/asset-scan/releases) or
+   [build](#build) them. They are not signed, so Windows and macOS warn when you
+   first open them; [docs/deployment.md](docs/deployment.md) explains what to do.
 2. Create a shared folder that the computers can write to.
 3. Open **AssetScan** on each computer, enter its number, choose the folder and
    press *Send*. *Turn on…* repeats this every day.
@@ -84,6 +87,8 @@ The programs (`--version`), reports and packages take it from there. To release:
 1. Change the version and add an entry to [CHANGELOG.md](CHANGELOG.md).
 2. Run the checks above and `packaging/build.sh`.
 3. Commit, then `git tag v<version>` and push the tag.
+4. Create a GitHub release for the tag with the ZIP files and `SHA256SUMS.txt`
+   from `dist/`.
 
 ## License
 
