@@ -7,11 +7,15 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+calamine = "0"
 csv = "1"
 encoding_rs = "0.8"
+rust_xlsxwriter = "0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+# Checks workbooks before `calamine`, which uses the same crate, unpacks them.
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3"

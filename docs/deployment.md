@@ -17,9 +17,13 @@ and the software of every computer, so only administrators should read it.
 | `CREATOR OWNER` | Modify (AssetScan writes a `.tmp` file and then renames it) |
 | Administrators who use AssetScan Console | Read |
 
-Every run adds two files named after the computer, `<computer>_HW_<time>.csv`
-(hardware) and `<computer>_SW_<time>.csv` (software). AssetScan does not
-delete old files.
+Every run adds one Excel file named after the computer,
+`<computer>_<time>.xlsx`, with the sheets *Hardware* and *Software*. AssetScan does
+not delete old files.
+
+Programs that import CSV files can get them instead: set `format=csv` in
+`AssetScan.ini`. Every run then adds `<computer>_HW_<time>.csv` (hardware) and
+`<computer>_SW_<time>.csv` (software). AssetScan Console reads both kinds.
 
 ## 2. Settings
 
@@ -117,8 +121,7 @@ scan. Devices behind a router that block everything are not found, and their MAC
 address is unknown.
 
 *Export report…* writes `report.xlsx`, with a sheet for computers, software, every
-installation and the network, and `report.html` for a browser. The files that
-computers send stay CSV.
+installation and the network, and `report.html` for a browser.
 
 Reports without the window, for example from a scheduled task:
 

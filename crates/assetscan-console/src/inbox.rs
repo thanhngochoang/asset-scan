@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use assetscan_core::import::{self, Category, HardwareFile, SoftwareRow};
+use assetscan_core::import::{self, Category, FileKind, HardwareFile, SoftwareRow};
 
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 /// Two computers can have the same name and thereby the same file names. Among
@@ -53,8 +53,9 @@ pub struct Product {
 
 #[derive(Default)]
 struct Files {
-    /// Path by time; the times sort like text.
-    hardware: BTreeMap<String, PathBuf>,
+    /// Workbooks and hardware files by time; the times sort like text.
+    reports: BTreeMap<String, (FileKind, PathBuf)>,
+    /// Software files that belong to hardware files.
     software: BTreeMap<String, PathBuf>,
 }
 
@@ -67,12 +68,12 @@ pub fn load(folder: &Path) -> io::Result<Inbox> {
         };
         if let Some(parts) = import::file_name(name) {
             let files = owners.entry(parts.owner.to_owned()).or_default();
-            let kind = if parts.is_hardware {
-                &mut files.hardware
+            let time = parts.time.to_owned();
+            if parts.kind == FileKind::SoftwareCsv {
+                files.software.insert(time, path);
             } else {
-                &mut files.software
-            };
-            kind.insert(parts.time.to_owned(), path);
+                files.reports.insert(time, (parts.kind, path));
+            }
         }
     }
 
@@ -81,7 +82,7 @@ pub fn load(folder: &Path) -> io::Result<Inbox> {
     // earlier tool put a number in front that changed later.
     let mut newest: BTreeMap<String, Computer> = BTreeMap::new();
     for files in owners.into_values() {
-        for (file, time) in recent_hardware(&files, &mut problems) {
+        for (file, software) in recent_reports(&files, &mut problems) {
             let hardware = &file.hardware;
             let key = format!(
                 "{}\n{}",
@@ -92,7 +93,10 @@ pub fn load(folder: &Path) -> io::Result<Inbox> {
                 .get(&key)
                 .is_none_or(|known| known.file.collected_at < file.collected_at);
             if is_newer {
-                let software = read_software(&files, time, &mut problems);
+                let software = match software {
+                    SoftwareSource::Read(rows) => rows,
+                    SoftwareSource::Csv(time) => read_software(&files, time, &mut problems),
+                };
                 newest.insert(key, Computer { file, software });
             }
         }
@@ -103,18 +107,30 @@ pub fn load(folder: &Path) -> io::Result<Inbox> {
     })
 }
 
-/// Reads the newest hardware files, newest first, each with its time.
-fn recent_hardware<'a>(
+enum SoftwareSource<'a> {
+    Read(Vec<SoftwareRow>),
+    /// In the CSV file of this time.
+    Csv(&'a str),
+}
+
+/// Reads the newest reports, newest first.
+fn recent_reports<'a>(
     files: &'a Files,
     problems: &mut Vec<String>,
-) -> Vec<(HardwareFile, &'a str)> {
+) -> Vec<(HardwareFile, SoftwareSource<'a>)> {
     let mut found = Vec::new();
-    for (time, path) in files.hardware.iter().rev() {
-        let file = read(path).and_then(|bytes| {
-            import::hardware(&bytes).map_err(|error| describe(path, &error.to_string()))
+    for (time, (kind, path)) in files.reports.iter().rev() {
+        let report = read(path).and_then(|bytes| {
+            let report = if *kind == FileKind::Workbook {
+                import::workbook(&bytes)
+                    .map(|(hardware, software)| (hardware, SoftwareSource::Read(software)))
+            } else {
+                import::hardware_csv(&bytes).map(|file| (file, SoftwareSource::Csv(time)))
+            };
+            report.map_err(|error| describe(path, &error.to_string()))
         });
-        match file {
-            Ok(file) => found.push((file, time.as_str())),
+        match report {
+            Ok(report) => found.push(report),
             Err(problem) => problems.push(problem),
         }
         if found.len() == RECENT_REPORTS {
@@ -127,14 +143,14 @@ fn recent_hardware<'a>(
 /// Reads the software file of the same run, which has the same time.
 fn read_software(files: &Files, time: &str, problems: &mut Vec<String>) -> Vec<SoftwareRow> {
     let Some(path) = files.software.get(time) else {
-        if let Some(path) = files.hardware.get(time) {
+        if let Some((_, path)) = files.reports.get(time) {
             problems.push(describe(path, "its software file is missing"));
         }
         return Vec::new();
     };
     read(path)
         .and_then(|bytes| {
-            import::software(&bytes).map_err(|error| describe(path, &error.to_string()))
+            import::software_csv(&bytes).map_err(|error| describe(path, &error.to_string()))
         })
         .unwrap_or_else(|problem| {
             problems.push(problem);
@@ -197,7 +213,7 @@ pub fn products(computers: &[Computer]) -> Vec<Product> {
 #[cfg(test)]
 pub(crate) mod tests {
     use assetscan_core::config::Config;
-    use assetscan_core::export::csv_files;
+    use assetscan_core::export::files;
     use assetscan_core::model::{
         ChangeFlag, Hardware, Inventory, Registration, Software, Timestamp,
     };
@@ -212,6 +228,19 @@ pub(crate) mod tests {
         day: u8,
         software: &[(&str, &str)],
     ) {
+        let serial = format!("S-{name}");
+        report_as(folder, "", &serial, number, name, day, software);
+    }
+
+    fn report_as(
+        folder: &Path,
+        ini: &str,
+        serial: &str,
+        number: &str,
+        name: &str,
+        day: u8,
+        software: &[(&str, &str)],
+    ) {
         let inventory = Inventory {
             registration: Registration {
                 hardware_no: number.into(),
@@ -219,7 +248,7 @@ pub(crate) mod tests {
             },
             hardware: Hardware {
                 computer_name: name.into(),
-                serial: format!("S-{name}"),
+                serial: serial.into(),
                 ip_address: "192.168.1.5".into(),
                 mac_address: "001122334455".into(),
                 os_name: "Windows 11 Pro (64bit)".into(),
@@ -245,7 +274,8 @@ pub(crate) mod tests {
                 second: 0,
             },
         };
-        for file in csv_files(&inventory, &Config::default()) {
+        let config = Config::parse(ini.as_bytes()).unwrap();
+        for file in files(&inventory, &config).unwrap() {
             fs::write(folder.join(file.name), file.content).unwrap();
         }
     }
@@ -265,7 +295,7 @@ pub(crate) mod tests {
         report(folder, "PC-1", "DESK", 2, &[("Old", "1")]);
         report(folder, "PC-2", "LAPTOP", 1, &[("app", "1")]);
         // Damaged newest file, a foreign file and a missing partner.
-        fs::write(folder.join("LAPTOP_HW_20261209090000.csv"), "x").unwrap();
+        fs::write(folder.join("LAPTOP_20261209090000.xlsx"), "x").unwrap();
         fs::write(folder.join("notes.txt"), "x").unwrap();
 
         let inbox = load(folder).unwrap();
@@ -287,14 +317,8 @@ pub(crate) mod tests {
     fn tells_computers_with_the_same_name_apart() {
         let folder = tempfile::tempdir().unwrap();
         let folder = folder.path();
-        report(folder, "1", "MacBook-Pro", 1, &[("A", "1")]);
-        report(folder, "2", "MacBook-Pro", 2, &[("B", "1")]);
-        // The first one is another computer.
-        for kind in ["HW", "SW"] {
-            let file = folder.join(format!("MacBook-Pro_{kind}_20261201090000.csv"));
-            let text = fs::read_to_string(&file).unwrap();
-            fs::write(&file, text.replace("S-MacBook-Pro", "S-other")).unwrap();
-        }
+        report_as(folder, "", "S-1", "1", "MacBook-Pro", 1, &[("A", "1")]);
+        report_as(folder, "", "S-2", "2", "MacBook-Pro", 2, &[("B", "1")]);
         let computers = load(folder).unwrap().computers;
         let mut found: Vec<_> = computers
             .iter()
@@ -302,5 +326,23 @@ pub(crate) mod tests {
             .collect();
         found.sort_unstable();
         assert_eq!(found, [("1", "A"), ("2", "B")]);
+    }
+
+    #[test]
+    fn reads_csv_files_and_workbooks_together() {
+        const CSV: &str = "[output]\nformat=csv\nheaders=japanese";
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        report_as(folder, CSV, "S-1", "1", "OLD", 1, &[("A", "1")]);
+        report_as(folder, CSV, "S-2", "2", "DESK", 1, &[("A", "1")]);
+        report_as(folder, "", "S-2", "2", "DESK", 2, &[("A", "2")]);
+        let inbox = load(folder).unwrap();
+        assert!(inbox.problems.is_empty(), "{:?}", inbox.problems);
+        let versions: Vec<_> = inbox
+            .computers
+            .iter()
+            .map(|c| (c.name(), c.software[0].version.as_str()))
+            .collect();
+        assert_eq!(versions, [("DESK", "2"), ("OLD", "1")]);
     }
 }

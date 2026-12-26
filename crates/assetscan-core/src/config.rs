@@ -6,11 +6,20 @@ use crate::model::INPUT_COUNT;
 use crate::text::decode;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum HeaderLanguage {
-    /// Column names and categories that existing importers expect.
+pub enum OutputFormat {
+    /// One workbook for each run.
     #[default]
-    Japanese,
+    Excel,
+    /// Two files for each run, for existing importers.
+    Csv,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HeaderLanguage {
+    #[default]
     English,
+    /// Column names and categories that some existing importers expect.
+    Japanese,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,8 +47,9 @@ pub struct Config {
     pub hardware_no_digits: usize,
     /// Folder with `.dat` files of an earlier tool, to take the number from.
     pub previous_data: Option<String>,
-    /// Folder that receives the CSV files; `None` means the current one.
+    /// Folder that receives the files; `None` means the current one.
     pub output_path: Option<String>,
+    pub format: OutputFormat,
     pub headers: HeaderLanguage,
     /// Program to start after a successful run.
     pub program: Option<String>,
@@ -105,6 +115,19 @@ impl Config {
             },
             previous_data: ini.get("input", "previous_data").map(str::to_owned),
             output_path: ini.get("output", "path").map(str::to_owned),
+            format: match ini.get("output", "format") {
+                None => OutputFormat::default(),
+                Some(value) if value.eq_ignore_ascii_case("excel") => OutputFormat::Excel,
+                Some(value) if value.eq_ignore_ascii_case("csv") => OutputFormat::Csv,
+                Some(value) => {
+                    return Err(ConfigError::Invalid {
+                        section: "output",
+                        key: "format",
+                        value: value.to_owned(),
+                        expected: "excel or csv",
+                    });
+                }
+            },
             headers: match ini.get("output", "headers") {
                 None => HeaderLanguage::default(),
                 Some(value) if value.eq_ignore_ascii_case("japanese") => HeaderLanguage::Japanese,
@@ -114,7 +137,7 @@ impl Config {
                         section: "output",
                         key: "headers",
                         value: value.to_owned(),
-                        expected: "japanese or english",
+                        expected: "english or japanese",
                     });
                 }
             },
@@ -235,11 +258,12 @@ mod tests {
 
     #[test]
     fn changes_only_the_output_path() {
-        let ini = "[form]\nlabel1=Floor\npath=x\n[Output]\nPath =\nheaders=english\n";
+        let ini = "[form]\nlabel1=Floor\npath=x\n[Output]\nPath =\nheaders=japanese\nformat=CSV\n";
         let changed = set_output_path(ini, r"\\server\inventory");
         let config = Config::parse(changed.as_bytes()).unwrap();
         assert_eq!(config.output_path.as_deref(), Some(r"\\server\inventory"));
-        assert_eq!(config.headers, HeaderLanguage::English);
+        assert_eq!(config.headers, HeaderLanguage::Japanese);
+        assert_eq!(config.format, OutputFormat::Csv);
         assert_eq!(config.inputs[0].label.as_deref(), Some("Floor"));
         assert_eq!(set_output_path(&changed, r"\\server\inventory"), changed);
     }
@@ -249,7 +273,8 @@ mod tests {
         let config = Config::default();
         assert!(config.hardware_no.enabled);
         assert_eq!(config.output_path, None);
-        assert_eq!(config.headers, HeaderLanguage::Japanese);
+        assert_eq!(config.headers, HeaderLanguage::English);
+        assert_eq!(config.format, OutputFormat::Excel);
         assert_eq!(config.oracle_check, OracleCheck::Off);
     }
 
@@ -273,7 +298,7 @@ mod tests {
         let error = Config::parse(b"[output]\nheaders=french").unwrap_err();
         assert_eq!(
             error.to_string(),
-            "[output] headers: \"french\" is not valid; expected japanese or english"
+            "[output] headers: \"french\" is not valid; expected english or japanese"
         );
         assert!(Config::parse(b"[input]\nhardware_no_digits=x").is_err());
     }

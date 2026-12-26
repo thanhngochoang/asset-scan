@@ -64,7 +64,7 @@ packaging/build.sh
 
 | Crate | Content |
 |---|---|
-| `assetscan-core` | Rules, settings, reading and writing the CSV files |
+| `assetscan-core` | Rules, settings, reading and writing the inventory files |
 | `assetscan-agent` | Collects on Windows and macOS; the command line program |
 | `assetscan-app` | The window of AssetScan |
 | `assetscan-console` | AssetScan Console |

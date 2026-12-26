@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::changes;
 use crate::config::Config;
-use crate::export::{csv_files, write_atomically};
+use crate::export::{files, write_atomically};
 use crate::model::Inventory;
 use crate::software::{sort_patches, sort_software};
 use crate::state::{State, StateError};
@@ -27,7 +27,7 @@ pub struct Report {
     pub ignored_state: Option<StateError>,
 }
 
-/// Marks changes, writes the CSV files, remembers the state and delivers.
+/// Marks changes, writes the files, remembers the state and delivers.
 ///
 /// An error means that nothing was recorded and the run can be repeated.
 pub fn publish(
@@ -46,7 +46,7 @@ pub fn publish(
 
     let outbox = data_folder.join(OUTBOX);
     fs::create_dir_all(&outbox)?;
-    let files = csv_files(&inventory, config);
+    let files = files(&inventory, config)?;
     if files.iter().any(|file| outbox.join(&file.name).exists()) {
         // Overwriting would lose changes that nobody has received yet.
         let error = io::Error::new(
@@ -56,7 +56,7 @@ pub fn publish(
         return Err(error.into());
     }
     for file in files {
-        write_atomically(&outbox.join(&file.name), file.content.as_bytes())?;
+        write_atomically(&outbox.join(&file.name), &file.content)?;
     }
     State::of(&inventory).save(data_folder)?;
 
@@ -74,7 +74,10 @@ fn deliver(outbox: &Path, destination: &Path, report: &mut Report) -> io::Result
     let mut files: Vec<PathBuf> = fs::read_dir(outbox)?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<io::Result<_>>()?;
-    files.retain(|path| path.extension().is_some_and(|extension| extension == "csv"));
+    files.retain(|path| {
+        path.extension()
+            .is_some_and(|extension| extension == "xlsx" || extension == "csv")
+    });
     files.sort();
 
     for source in files {

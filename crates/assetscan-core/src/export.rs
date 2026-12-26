@@ -1,35 +1,117 @@
-//! The two CSV files of a run, laid out the way existing importers
-//! expect.
+//! The files of a run: one Excel workbook, or two CSV files laid out the way
+//! existing importers expect.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
 
-use crate::config::{Config, Field, HeaderLanguage};
+use rust_xlsxwriter::{Format, IgnoreError, Workbook, Worksheet, XlsxError};
+
+use crate::config::{Config, Field, HeaderLanguage, OutputFormat};
 use crate::model::Inventory;
 
+pub const HARDWARE_SHEET: &str = "Hardware";
+pub const SOFTWARE_SHEET: &str = "Software";
 const BOM: &str = "\u{feff}";
+/// What a cell of Excel can hold.
+const MAX_CELL_CHARS: usize = 32_767;
+const MAX_COLUMN_PIXELS: u32 = 500;
+/// The columns of the software that differ between rows. The others repeat the
+/// hardware.
+const OWN_SOFTWARE_COLUMNS: [usize; 6] = [6, 7, 8, 9, 10, 12];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CsvFile {
+pub struct OutputFile {
     pub name: String,
-    pub content: String,
+    pub content: Vec<u8>,
 }
 
-pub fn csv_files(inventory: &Inventory, config: &Config) -> [CsvFile; 2] {
+/// Creates the files of a run, named after the computer.
+pub fn files(inventory: &Inventory, config: &Config) -> io::Result<Vec<OutputFile>> {
     let labels = Labels::new(config);
-    let file = |kind: &str, content: String| CsvFile {
-        name: format!(
-            "{}_{kind}_{}.csv",
-            file_name_part(&inventory.hardware.computer_name),
-            inventory.collected_at.compact(),
-        ),
-        content,
-    };
-    [
-        file("HW", hardware_csv(inventory, config, &labels)),
-        file("SW", software_csv(inventory, &labels)),
-    ]
+    let hardware = hardware_columns(inventory, config, &labels);
+    let software = software_rows(inventory, &labels);
+    let computer = file_name_part(&inventory.hardware.computer_name);
+    let time = inventory.collected_at.compact();
+    Ok(match config.format {
+        OutputFormat::Excel => vec![OutputFile {
+            name: format!("{computer}_{time}.xlsx"),
+            content: workbook(&hardware, &software).map_err(io::Error::other)?,
+        }],
+        OutputFormat::Csv => vec![
+            OutputFile {
+                name: format!("{computer}_HW_{time}.csv"),
+                content: hardware_csv(&hardware).into_bytes(),
+            },
+            OutputFile {
+                name: format!("{computer}_SW_{time}.csv"),
+                content: software_csv(&software).into_bytes(),
+            },
+        ],
+    })
+}
+
+/// Hardware as a list of names and values, software as a table.
+fn workbook(
+    hardware: &[(String, String)],
+    software: &[SoftwareCells],
+) -> Result<Vec<u8>, XlsxError> {
+    let mut workbook = Workbook::new();
+    let sheet = workbook.add_worksheet().set_name(HARDWARE_SHEET)?;
+    let title = ["Item", "Value"];
+    let items = hardware.iter().map(|(name, value)| [name, value]);
+    fill(sheet, title, items)?;
+
+    let sheet = workbook.add_worksheet().set_name(SOFTWARE_SHEET)?;
+    let mut rows = software
+        .iter()
+        .map(|cells| OWN_SOFTWARE_COLUMNS.map(|column| &cells[column]));
+    if let Some(headers) = rows.next() {
+        let last_row = fill(sheet, headers, rows)?;
+        sheet.autofilter(0, 0, last_row, OWN_SOFTWARE_COLUMNS.len() as u16 - 1)?;
+    }
+    workbook.save_to_buffer()
+}
+
+/// Returns the last row.
+fn fill<const N: usize>(
+    sheet: &mut Worksheet,
+    headers: [impl AsRef<str>; N],
+    rows: impl Iterator<Item = [impl AsRef<str>; N]>,
+) -> Result<u32, XlsxError> {
+    let bold = Format::new().set_bold();
+    for (header, column) in headers.iter().zip(0..) {
+        sheet.write_string_with_format(0, column, one_line(header.as_ref()), &bold)?;
+    }
+    let mut last_row = 0;
+    for cells in rows {
+        last_row += 1;
+        for (cell, column) in cells.iter().zip(0..) {
+            // Always text: a version 24.10 is no number, and a program name
+            // never runs as a formula.
+            if !cell.as_ref().is_empty() {
+                sheet.write_string(last_row, column, one_line(cell.as_ref()))?;
+            }
+        }
+    }
+    sheet.ignore_error_range(
+        0,
+        0,
+        last_row,
+        N as u16 - 1,
+        IgnoreError::NumberStoredAsText,
+    )?;
+    sheet.set_freeze_panes(1, 0)?;
+    sheet.set_autofit_max_width(MAX_COLUMN_PIXELS);
+    sheet.autofit();
+    Ok(last_row)
+}
+
+fn one_line(text: &str) -> String {
+    text.chars()
+        .take(MAX_CELL_CHARS)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 /// Writes next to the target and renames, so readers never see a partial file.
@@ -103,7 +185,12 @@ impl Labels {
     }
 }
 
-fn hardware_csv(inventory: &Inventory, config: &Config, labels: &Labels) -> String {
+/// Name and value of every column.
+fn hardware_columns(
+    inventory: &Inventory,
+    config: &Config,
+    labels: &Labels,
+) -> Vec<(String, String)> {
     let hw = &inventory.hardware;
     let registration = &inventory.registration;
     let collected_at = inventory.collected_at.display();
@@ -159,13 +246,31 @@ fn hardware_csv(inventory: &Inventory, config: &Config, labels: &Labels) -> Stri
         columns.push((header, value));
     }
 
+    columns
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
+fn hardware_csv(columns: &[(String, String)]) -> String {
     let mut csv = String::from(BOM);
-    push_row(&mut csv, columns.iter().map(|(header, _)| *header), true);
-    push_row(&mut csv, columns.iter().map(|(_, value)| *value), true);
+    push_row(
+        &mut csv,
+        columns.iter().map(|(name, _)| name.as_str()),
+        true,
+    );
+    push_row(
+        &mut csv,
+        columns.iter().map(|(_, value)| value.as_str()),
+        true,
+    );
     csv
 }
 
-fn software_csv(inventory: &Inventory, labels: &Labels) -> String {
+type SoftwareCells = [String; 13];
+
+/// Column names, followed by every program, update and the operating system.
+fn software_rows(inventory: &Inventory, labels: &Labels) -> Vec<SoftwareCells> {
     let headers = [
         labels.hardware_no.as_str(),
         labels.pick("インベントリーツールID", "Inventory tool ID"),
@@ -185,12 +290,10 @@ fn software_csv(inventory: &Inventory, labels: &Labels) -> String {
     let hw = &inventory.hardware;
     let collected_at = inventory.collected_at.display();
 
-    let mut csv = String::from(BOM);
-    // Importers expect data rows, but not this header, to end with a comma.
-    push_row(&mut csv, headers, false);
+    let mut rows = vec![headers.map(str::to_owned)];
     let mut row = |[name, category, parent, vendor, version, change]: [&str; 6]| {
         let cells = [
-            &inventory.registration.hardware_no,
+            inventory.registration.hardware_no.as_str(),
             "",
             &hw.serial,
             &hw.computer_name,
@@ -204,7 +307,7 @@ fn software_csv(inventory: &Inventory, labels: &Labels) -> String {
             &collected_at,
             change,
         ];
-        push_row(&mut csv, cells, true);
+        rows.push(cells.map(str::to_owned));
     };
     for item in &inventory.software {
         let change = item.change.as_str();
@@ -229,6 +332,15 @@ fn software_csv(inventory: &Inventory, labels: &Labels) -> String {
         ]);
     }
     row([&hw.os_name, "OS", "", "", "", ""]);
+    rows
+}
+
+fn software_csv(rows: &[SoftwareCells]) -> String {
+    let mut csv = String::from(BOM);
+    for (index, cells) in rows.iter().enumerate() {
+        // Importers expect data rows, but not the header, to end with a comma.
+        push_row(&mut csv, cells.iter().map(String::as_str), index > 0);
+    }
     csv
 }
 

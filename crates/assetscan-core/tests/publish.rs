@@ -82,8 +82,13 @@ fn inventory(second: u8) -> Inventory {
     }
 }
 
+/// The layout for existing importers.
+fn csv_config() -> Config {
+    Config::parse(b"[output]\nformat=csv\nheaders=japanese").unwrap()
+}
+
 fn run(inventory: Inventory, data: &Path, share: &Path) -> Report {
-    publish(inventory, &Config::default(), data, share).unwrap()
+    publish(inventory, &csv_config(), data, share).unwrap()
 }
 
 /// Name and change flag of every row of the delivered software file.
@@ -101,7 +106,7 @@ fn flags(share: &Path, second: u8) -> Vec<(String, String)> {
 }
 
 #[test]
-fn files_have_the_documented_layout() {
+fn csv_files_have_the_documented_layout() {
     let (data, share) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let report = run(inventory(11), data.path(), share.path());
 
@@ -177,7 +182,7 @@ fn an_unreachable_share_loses_nothing() {
 fn waiting_files_are_never_overwritten() {
     let (data, share) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     run(inventory(1), data.path(), &share.path().join("missing"));
-    let again = publish(inventory(1), &Config::default(), data.path(), share.path());
+    let again = publish(inventory(1), &csv_config(), data.path(), share.path());
     assert!(again.is_err());
     let next = run(inventory(2), data.path(), share.path());
     assert_eq!(next.delivered.len(), 4);
@@ -219,7 +224,7 @@ fn unusual_registration_values_stay_inside_the_folder() {
 #[test]
 fn headers_and_fields_follow_the_settings() {
     let (data, share) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let ini = b"[form]\nlabel1=Department\ninput2=[invalid]\n[output]\nheaders=english";
+    let ini = b"[form]\nlabel1=Department\ninput2=[invalid]\n[output]\nformat=csv";
     let config = Config::parse(ini).unwrap();
     let report = publish(inventory(1), &config, data.path(), share.path()).unwrap();
     let text = fs::read_to_string(&report.delivered[0]).unwrap();
@@ -229,24 +234,65 @@ fn headers_and_fields_follow_the_settings() {
 
 #[test]
 fn delivered_files_can_be_read_back() {
-    for ini in ["", "[output]\nheaders=english\n[form]\ninput2=[invalid]"] {
+    for ini in [
+        "[output]\nformat=csv\nheaders=japanese",
+        "[output]\nformat=csv\n[form]\ninput2=[invalid]",
+    ] {
         let (data, share) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let config = Config::parse(ini.as_bytes()).unwrap();
         let report = publish(inventory(1), &config, data.path(), share.path()).unwrap();
         let read = |index: usize| fs::read(&report.delivered[index]).unwrap();
 
-        let hardware = import::hardware(&read(0)).unwrap();
+        let hardware = import::hardware_csv(&read(0)).unwrap();
         assert_eq!(hardware.hardware, inventory(1).hardware);
         assert_eq!(hardware.hardware_no, "PC-001");
         assert_eq!(hardware.inputs[0].1, "12");
-        assert_eq!(hardware.inputs.len(), if ini.is_empty() { 6 } else { 5 });
+        assert_eq!(
+            hardware.inputs.len(),
+            if ini.contains("japanese") { 6 } else { 5 }
+        );
         assert_eq!(hardware.collected_at, inventory(1).collected_at);
 
-        let software = import::software(&read(1)).unwrap();
+        let software = import::software_csv(&read(1)).unwrap();
         assert_eq!(software.len(), 6);
         assert_eq!(software[0].category, Category::Application);
         assert_eq!(software[0].version, "21.07");
         assert_eq!(software[3].category, Category::Hotfix);
         assert_eq!(software[5].category, Category::OperatingSystem);
+    }
+}
+
+#[test]
+fn a_run_is_one_english_workbook_by_default() {
+    for (ini, inputs) in [
+        ("", 6),
+        ("[output]\nheaders=japanese\n[form]\ninput2=[invalid]", 5),
+    ] {
+        let (data, share) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let config = Config::parse(ini.as_bytes()).unwrap();
+        let mut original = inventory(11);
+        original.software[0].name = "=cmd|x\r\ny".into();
+        let report = publish(original, &config, data.path(), share.path()).unwrap();
+        let [file] = report.delivered.as_slice() else {
+            panic!("{:?}", report.delivered);
+        };
+        assert_eq!(
+            file.file_name().unwrap(),
+            "DESKTOP-TEST_20220913164611.xlsx"
+        );
+
+        let (hardware, software) = import::workbook(&fs::read(file).unwrap()).unwrap();
+        assert_eq!(hardware.hardware, inventory(1).hardware);
+        assert_eq!(hardware.hardware_no, "PC-001");
+        assert_eq!(hardware.inputs.len(), inputs);
+        assert_eq!(hardware.inputs[0].1, "12");
+        assert_eq!(hardware.collected_at, inventory(11).collected_at);
+        if ini.is_empty() {
+            assert_eq!(hardware.inputs[0].0, "Input 1");
+        }
+        assert_eq!(software.len(), 6);
+        assert!(software.iter().any(|row| row.name == "=cmd|x  y"));
+        assert_eq!(software[5].category, Category::OperatingSystem);
+        assert_eq!(software[4].category, Category::Hotfix);
     }
 }

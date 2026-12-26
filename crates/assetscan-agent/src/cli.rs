@@ -11,7 +11,7 @@ pub const USAGE: &str = "\
 AssetScan agent - collects the hardware and software of this computer
 
   assetscan-agent /silent [/ini <file>]
-      Collect once and write the CSV files.
+      Collect once and write the Excel file.
 
   assetscan-agent install [/ini <file>] [/time <HH:MM>]
       Collect every day, up to two hours after the given time (default
